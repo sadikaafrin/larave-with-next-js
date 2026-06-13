@@ -55,52 +55,26 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 import { EditDiscountDialog } from "./edit-discount-dialog";
 
-/* ---- Demo Data ---- */
+// API base URL - make sure it ends correctly
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1/admin/";
 
-const discounts = [
-  {
-    id: "DSC-001",
-    purchaseAmount: 500,
-    discountAmount: 50,
-    type: "Fixed",
-    freeShipping: false,
-    status: "Active",
-  },
-  {
-    id: "DSC-002",
-    purchaseAmount: 1000,
-    discountAmount: 10,
-    type: "Percentage",
-    freeShipping: true,
-    status: "Active",
-  },
-  {
-    id: "DSC-003",
-    purchaseAmount: 2000,
-    discountAmount: 20,
-    type: "Percentage",
-    freeShipping: true,
-    status: "Active",
-  },
-  {
-    id: "DSC-004",
-    purchaseAmount: 300,
-    discountAmount: 0,
-    type: "Fixed",
-    freeShipping: true,
-    status: "Inactive",
-  },
-  {
-    id: "DSC-005",
-    purchaseAmount: 1500,
-    discountAmount: 150,
-    type: "Fixed",
-    freeShipping: false,
-    status: "Active",
-  },
-];
+// Helper function to clean URL
+const getFullUrl = (endpoint: string) => {
+  let baseUrl = API_BASE_URL;
+  if (!baseUrl.endsWith('/')) {
+    baseUrl += '/';
+  }
+  return `${baseUrl}${endpoint}`.replace(/([^:]\/)\/+/g, "$1");
+};
 
-type DiscountRow = (typeof discounts)[0];
+type DiscountRow = {
+  id: string;
+  purchaseAmount: number;
+  discountAmount: number;
+  type: "Fixed" | "Percentage";
+  freeShipping: boolean;
+  status: "Active" | "Inactive";
+};
 
 /* ---- Columns ---- */
 
@@ -193,7 +167,7 @@ const columns: ColumnDef<DiscountRow>[] = [
   {
     id: "actions",
     header: () => <div className="flex w-full justify-end">Actions</div>,
-    cell: ({ row }) => <RowActions row={row.original} />,
+    cell: ({ row }) => <RowActions row={row.original} onDiscountDeleted={() => {}} />,
     enableHiding: false,
     enableSorting: false,
   },
@@ -201,9 +175,37 @@ const columns: ColumnDef<DiscountRow>[] = [
 
 /* ---- Row Actions ---- */
 
-function RowActions({ row }: { row: DiscountRow }) {
+function RowActions({ row, onDiscountDeleted }: { row: DiscountRow; onDiscountDeleted: () => void }) {
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [editOpen, setEditOpen] = React.useState(false);
+  const [isDeleting, setIsDeleting] = React.useState(false);
+
+  const handleDelete = async () => {
+    setIsDeleting(true);
+    try {
+      const response = await fetch(getFullUrl(`discounts/${row.id}`), {
+        method: "DELETE",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        // Remove credentials if not needed
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to delete discount");
+      }
+
+      toast.success(`Discount rule ${row.id} deleted successfully.`);
+      onDiscountDeleted(); // Refresh the list
+      setDeleteOpen(false);
+    } catch (error) {
+      console.error("Delete error:", error);
+      toast.error("Failed to delete discount");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   return (
     <div className="flex justify-end">
@@ -251,12 +253,10 @@ function RowActions({ row }: { row: DiscountRow }) {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => {
-                toast.success(`Discount rule ${row.id} deleted successfully.`);
-                setDeleteOpen(false);
-              }}
+              onClick={handleDelete}
+              disabled={isDeleting}
             >
-              Delete
+              {isDeleting ? "Deleting..." : "Delete"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -268,14 +268,113 @@ function RowActions({ row }: { row: DiscountRow }) {
 /* ---- Main Table Component ---- */
 
 export function DiscountsTable() {
+  const [discounts, setDiscounts] = React.useState<DiscountRow[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
   const [rowSelection, setRowSelection] = React.useState({});
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [pagination, setPagination] = React.useState<PaginationState>({ pageIndex: 0, pageSize: 10 });
 
+  // Fetch discounts from API
+  const fetchDiscounts = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      console.log("Fetching discounts from API...");
+      const url = getFullUrl("discounts");
+      console.log("Request URL:", url);
+      
+      const response = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        // Remove credentials: "include" to avoid CORS issues
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      console.log("API Response:", data);
+
+      // Handle different response structures from Laravel
+      let discountsData = [];
+      if (data.data) {
+        discountsData = data.data;
+      } else if (Array.isArray(data)) {
+        discountsData = data;
+      } else if (data.discounts) {
+        discountsData = data.discounts;
+      } else {
+        discountsData = [];
+      }
+
+      // Transform data to match table format
+      const transformedData = discountsData.map((item: any) => ({
+        id: item.id?.toString() || "",
+        purchaseAmount: item.purchase_amount || 0,
+        discountAmount: item.discount_amount || 0,
+        type: item.type || "Fixed",
+        freeShipping: item.free_shipping || false,
+        status: item.status || "Inactive",
+      }));
+
+      console.log("Transformed discounts:", transformedData);
+      setDiscounts(transformedData);
+    } catch (err) {
+      console.error("Error fetching discounts:", err);
+      setError(err instanceof Error ? err.message : "Failed to fetch discounts");
+      toast.error("Failed to fetch discounts");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Bulk delete discounts
+  const handleBulkDelete = async (selectedIds: string[]) => {
+    try {
+      const response = await fetch(getFullUrl("discounts/bulk-delete"), {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to delete discounts");
+      }
+
+      toast.success(`${selectedIds.length} discount(s) deleted successfully.`);
+      setRowSelection({});
+      fetchDiscounts(); // Refresh the list
+    } catch (error) {
+      console.error("Bulk delete error:", error);
+      toast.error("Failed to delete discounts");
+    }
+  };
+
+  // Initial fetch
+  React.useEffect(() => {
+    fetchDiscounts();
+  }, []);
+
   const table = useReactTable({
     data: discounts,
-    columns,
+    columns: columns.map(col => {
+      // Update actions column to pass refresh function
+      if (col.id === "actions") {
+        return {
+          ...col,
+          cell: ({ row }) => <RowActions row={row.original} onDiscountDeleted={fetchDiscounts} />,
+        };
+      }
+      return col;
+    }),
     state: {
       columnFilters,
       sorting,
@@ -297,6 +396,36 @@ export function DiscountsTable() {
   const searchQuery = (table.getColumn("search")?.getFilterValue() as string) ?? "";
   const totalCount = table.getFilteredRowModel().rows.length;
   const selectedCount = table.getFilteredSelectedRowModel().rows.length;
+  const selectedIds = table.getFilteredSelectedRowModel().rows.map((row) => row.original.id);
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <Card>
+        <CardContent className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <div className="mb-2 text-muted-foreground">Loading discounts...</div>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Error state
+  if (error) {
+    return (
+      <Card>
+        <CardContent className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <div className="mb-2 text-destructive">Failed to load discounts</div>
+            <Button variant="outline" size="sm" onClick={fetchDiscounts}>
+              Try Again
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>
@@ -361,12 +490,7 @@ export function DiscountsTable() {
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
                   <AlertDialogAction
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    onClick={() => {
-                      toast.success(
-                        `${selectedCount} ${selectedCount === 1 ? "discount" : "discounts"} deleted successfully.`,
-                      );
-                      table.toggleAllPageRowsSelected(false);
-                    }}
+                    onClick={() => handleBulkDelete(selectedIds)}
                   >
                     Delete
                   </AlertDialogAction>
