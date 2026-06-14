@@ -84,6 +84,33 @@ interface CouponsTableProps {
   onCouponDeleted?: () => void;
 }
 
+function formatExpiryDate(dateString: string): string {
+  if (!dateString) return "No expiry";
+  
+  try {
+    // If it's already in YYYY-MM-DD format, return as is
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
+      return dateString;
+    }
+    
+    // Handle ISO date string
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) {
+      return "Invalid date";
+    }
+    
+    // Format as YYYY-MM-DD
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    
+    return `${year}-${month}-${day}`;
+  } catch (error) {
+    console.error("Error formatting date:", error);
+    return "Invalid date";
+  }
+}
+
 function RowActions({ row, onCouponDeleted }: { row: CouponRow; onCouponDeleted: () => void }) {
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [editOpen, setEditOpen] = React.useState(false);
@@ -176,7 +203,7 @@ export function CouponsTable({ refreshTrigger, onCouponDeleted }: CouponsTablePr
         code: item.code || "",
         type: item.type === "percentage" ? "Percentage" : "Fixed Amount",
         value: item.value || 0,
-        expiryDate: item.expiry_date || "",
+        expiryDate: formatExpiryDate(item.expiry_date || item.expiryDate || ""),
         usageCount: item.usage_count || 0,
         usageLimit: item.usage_limit || "Unlimited",
         status: item.status === "active" ? "Active" : item.status === "expired" ? "Expired" : "Inactive",
@@ -266,7 +293,18 @@ export function CouponsTable({ refreshTrigger, onCouponDeleted }: CouponsTablePr
         <span className="text-sm">{row.original.usageCount} / {row.original.usageLimit}</span>
       ),
     },
-    { accessorKey: "expiryDate", header: "Expiry Date" },
+    {
+      accessorKey: "expiryDate",
+      header: "Expiry Date",
+      cell: ({ row }) => {
+        const expiryDate = row.original.expiryDate;
+        return (
+          <span className="text-sm font-mono">
+            {expiryDate}
+          </span>
+        );
+      },
+    },
     {
       accessorKey: "status",
       header: "Status",

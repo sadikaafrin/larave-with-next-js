@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Activity, Clock, FileWarning, Ticket } from "lucide-react";
+import { Activity, Clock, Ticket } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1/admin/";
@@ -24,7 +24,6 @@ interface CouponStats {
   total: number;
   active: number;
   expired: number;
-  usageLimited: number;
 }
 
 export function CouponsStats({ refreshTrigger }: CouponsStatsProps) {
@@ -32,7 +31,6 @@ export function CouponsStats({ refreshTrigger }: CouponsStatsProps) {
     total: 0,
     active: 0,
     expired: 0,
-    usageLimited: 0,
   });
   const [isLoading, setIsLoading] = React.useState(true);
 
@@ -53,25 +51,25 @@ export function CouponsStats({ refreshTrigger }: CouponsStatsProps) {
       else if (data.coupons) couponsData = data.coupons;
 
       const now = new Date();
+      
+      // Active coupons: status is 'active' AND expiry_date is in the future
       const active = couponsData.filter((c: any) => {
         const isActive = c.status === 'active';
-        const isNotExpired = !c.expiry_date || new Date(c.expiry_date) > now;
+        const expiryDate = c.expiry_date ? new Date(c.expiry_date) : null;
+        const isNotExpired = !expiryDate || expiryDate > now;
         return isActive && isNotExpired;
       }).length;
       
+      // Expired coupons: expiry_date has passed (regardless of status)
       const expired = couponsData.filter((c: any) => {
-        return c.status === 'expired' || (c.expiry_date && new Date(c.expiry_date) <= now);
-      }).length;
-      
-      const usageLimited = couponsData.filter((c: any) => {
-        return c.usage_limit && c.usage_count && (c.usage_limit - c.usage_count) <= 10;
+        const expiryDate = c.expiry_date ? new Date(c.expiry_date) : null;
+        return expiryDate && expiryDate <= now;
       }).length;
 
       setStats({
         total: couponsData.length,
         active,
         expired,
-        usageLimited,
       });
     } catch (error) {
       console.error("Error fetching stats:", error);
@@ -103,18 +101,12 @@ export function CouponsStats({ refreshTrigger }: CouponsStatsProps) {
       icon: Clock,
       subtitle: "Past their validity period",
     },
-    {
-      title: "Usage Limited",
-      value: stats.usageLimited,
-      icon: FileWarning,
-      subtitle: "Nearing usage limits",
-    },
   ];
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[...Array(4)].map((_, i) => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {[...Array(3)].map((_, i) => (
           <Card key={i} className="animate-pulse">
             <CardHeader>
               <CardTitle><div className="flex size-7 items-center justify-center rounded-lg border bg-muted"><div className="size-4" /></div></CardTitle>
@@ -128,7 +120,7 @@ export function CouponsStats({ refreshTrigger }: CouponsStatsProps) {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {statItems.map((stat, i) => (
         <Card key={i}>
           <CardHeader>

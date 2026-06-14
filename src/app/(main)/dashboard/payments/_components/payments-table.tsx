@@ -23,128 +23,227 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-/* ---- Demo Data ---- */
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1/admin/";
+const PAYMENT_API_URL = process.env.NEXT_PUBLIC_API_PAYMENT_URL || "payments";
+
+const getPaymentUrl = (path: string = '') => {
+  let baseUrl = API_BASE_URL;
+  if (!baseUrl.endsWith('/')) baseUrl += '/';
+  const paymentPath = PAYMENT_API_URL.replace(/^\/|\/$/g, '');
+  const cleanPath = path.replace(/^\/|\/$/g, '');
+  const fullPath = cleanPath ? `${paymentPath}/${cleanPath}` : paymentPath;
+  return `${baseUrl}${fullPath}`.replace(/([^:]\/)\/+/g, "$1");
+};
 
 type PaymentItem = {
-  id: string;
-  orderId: string;
-  account: string;
-  method: string;
-  amount: number;
-  date: string;
+  id: number;
+  order_no: string;
+  payment_method: string;
+  acc_number: string | null;
+  transaction_id: string | null;
+  paid_amount: number;
+  store_amount: number;
+  created_at: string;
+  updated_at: string;
   status: "Full Paid" | "Partially Paid";
 };
 
-const mockData: PaymentItem[] = [
-  {
-    id: "TRX-101",
-    orderId: "ORD-1021",
-    account: "Main Bank Account",
-    method: "bKash",
-    amount: 15500,
-    date: "10/24/2026",
-    status: "Full Paid",
-  },
-  {
-    id: "TRX-102",
-    orderId: "ORD-1022",
-    account: "Cash",
-    method: "Cash",
-    amount: 500,
-    date: "10/23/2026",
-    status: "Partially Paid",
-  },
-];
+interface PaymentsTableProps {
+  refreshTrigger?: number;
+}
 
-/* ---- Columns ---- */
-
-const columns: ColumnDef<PaymentItem>[] = [
-  {
-    id: "search",
-    accessorFn: (row) => `${row.orderId} ${row.account} ${row.id}`,
-    filterFn: "includesString",
-    enableHiding: true,
-  },
-  {
-    accessorKey: "status",
-    filterFn: "equals",
-    enableHiding: true,
-  },
-  {
-    accessorKey: "method",
-    filterFn: "equals",
-    enableHiding: true,
-  },
-  {
-    accessorKey: "id",
-    header: "#",
-    cell: ({ row }) => <span className="font-medium text-muted-foreground">{row.index + 1}</span>,
-  },
-  {
-    accessorKey: "orderId",
-    header: "Order ID",
-    cell: ({ row }) => <span className="font-medium">{row.original.orderId}</span>,
-  },
-  {
-    accessorKey: "method",
-    header: "Method",
-  },
-  {
-    accessorKey: "account",
-    header: "Account",
-  },
-  {
-    accessorKey: "id",
-    header: "Transaction",
-    cell: ({ row }) => <span className="text-muted-foreground">{row.original.id}</span>,
-  },
-  {
-    accessorKey: "amount",
-    header: "Amount",
-    cell: ({ row }) => (
-      <span className="tabular-nums font-medium text-emerald-600 dark:text-emerald-500">
-        ৳{row.original.amount.toLocaleString()}
-      </span>
-    ),
-  },
-  {
-    accessorKey: "date",
-    header: "Date",
-    cell: ({ row }) => <span className="text-muted-foreground tabular-nums">{row.original.date}</span>,
-  },
-  {
-    accessorKey: "status",
-    header: "Status",
-    cell: ({ row }) => {
-      const s = row.original.status;
-      return <Badge variant={s === "Full Paid" ? "default" : "secondary"}>{s}</Badge>;
-    },
-  },
-];
-
-/* ---- Main Table Component ---- */
-
-export function PaymentsTable() {
+export function PaymentsTable({ refreshTrigger }: PaymentsTableProps) {
+  const [payments, setPayments] = React.useState<PaymentItem[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [pagination, setPagination] = React.useState<PaginationState>({ pageIndex: 0, pageSize: 10 });
-
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState("all");
   const [methodFilter, setMethodFilter] = React.useState("all");
+  const [statusFilter, setStatusFilter] = React.useState("all");
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
 
+  const fetchPayments = async () => {
+    setIsLoading(true);
+    try {
+      const url = getPaymentUrl();
+      console.log("Fetching payments from:", url);
+      
+      const response = await fetch(url, {
+        headers: { 
+          Accept: "application/json", 
+          "Content-Type": "application/json" 
+        },
+      });
+
+      if (!response.ok) throw new Error(`Failed to fetch payments: ${response.status}`);
+
+      const result = await response.json();
+      let paymentsData = [];
+      
+      if (result.data && Array.isArray(result.data)) {
+        paymentsData = result.data;
+      } else if (Array.isArray(result)) {
+        paymentsData = result;
+      } else if (result.payments && Array.isArray(result.payments)) {
+        paymentsData = result.payments;
+      }
+
+      console.log(`Found ${paymentsData.length} payments`);
+
+      // Direct mapping to database fields with status calculation
+      const transformedData: PaymentItem[] = paymentsData.map((payment: any) => {
+        // Calculate status based on paid_amount vs store_amount
+        // Full Paid if paid_amount equals store_amount, otherwise Partially Paid
+        const isFullPaid = payment.paid_amount >= payment.store_amount;
+        
+        return {
+          id: payment.id,
+          order_no: payment.order_no,
+          payment_method: payment.payment_method,
+          acc_number: payment.acc_number,
+          transaction_id: payment.transaction_id,
+          paid_amount: payment.paid_amount,
+          store_amount: payment.store_amount,
+          created_at: payment.created_at,
+          updated_at: payment.updated_at,
+          status: isFullPaid ? "Full Paid" : "Partially Paid",
+        };
+      });
+
+      setPayments(transformedData);
+    } catch (error) {
+      console.error("Error fetching payments:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  React.useEffect(() => {
+    fetchPayments();
+  }, [refreshTrigger]);
+
+  const columns: ColumnDef<PaymentItem>[] = [
+    {
+      id: "search",
+      accessorFn: (row) => `${row.order_no} ${row.transaction_id || ''} ${row.acc_number || ''}`,
+      filterFn: "includesString",
+      enableHiding: true,
+    },
+    {
+      accessorKey: "payment_method",
+      filterFn: "equals",
+      enableHiding: true,
+    },
+    {
+      accessorKey: "status",
+      filterFn: "equals",
+      enableHiding: true,
+    },
+    {
+      accessorKey: "id",
+      header: "#",
+      cell: ({ row }) => <span className="font-medium text-muted-foreground">{row.index + 1}</span>,
+    },
+    {
+      accessorKey: "order_no",
+      header: "Order ID",
+      cell: ({ row }) => <span className="font-medium">{row.original.order_no}</span>,
+    },
+    {
+      accessorKey: "payment_method",
+      header: "Method",
+      cell: ({ row }) => {
+        const method = row.original.payment_method;
+        let displayMethod = method;
+        if (method === 'bkash') displayMethod = 'bKash';
+        if (method === 'nagad') displayMethod = 'Nagad';
+        if (method === 'rocket') displayMethod = 'Rocket';
+        if (method === 'sslcommerz') displayMethod = 'SSLCommerz';
+        if (method === 'cash_on_delivery') displayMethod = 'Cash on Delivery';
+        return <span className="capitalize">{displayMethod}</span>;
+      },
+    },
+    {
+      accessorKey: "acc_number",
+      header: "Account",
+      cell: ({ row }) => <span className="text-muted-foreground">{row.original.acc_number || '-'}</span>,
+    },
+    {
+      accessorKey: "transaction_id",
+      header: "Transaction",
+      cell: ({ row }) => <span className="text-muted-foreground">{row.original.transaction_id || '-'}</span>,
+    },
+    {
+      accessorKey: "paid_amount",
+      header: "Paid Amount",
+      cell: ({ row }) => (
+        <span className="tabular-nums font-medium text-emerald-600 dark:text-emerald-500">
+          ৳{row.original.paid_amount.toLocaleString()}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "store_amount",
+      header: "Store Amount",
+      cell: ({ row }) => (
+        <span className="tabular-nums font-medium text-blue-600 dark:text-blue-500">
+          ৳{row.original.store_amount.toLocaleString()}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "created_at",
+      header: "Date",
+      cell: ({ row }) => {
+        const date = new Date(row.original.created_at);
+        return <span className="text-muted-foreground tabular-nums">{date.toLocaleDateString()}</span>;
+      },
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => {
+        const status = row.original.status;
+        return (
+          <Badge variant={status === "Full Paid" ? "default" : "secondary"}>
+            {status}
+          </Badge>
+        );
+      },
+    },
+  ];
+
+  // Apply client-side date filtering
+  const filteredPayments = React.useMemo(() => {
+    let filtered = [...payments];
+    
+    // Apply date range filter
+    if (dateFrom) {
+      const fromDate = new Date(dateFrom);
+      filtered = filtered.filter(payment => new Date(payment.created_at) >= fromDate);
+    }
+    
+    if (dateTo) {
+      const toDate = new Date(dateTo);
+      toDate.setHours(23, 59, 59);
+      filtered = filtered.filter(payment => new Date(payment.created_at) <= toDate);
+    }
+    
+    return filtered;
+  }, [payments, dateFrom, dateTo]);
+
   const table = useReactTable({
-    data: mockData,
+    data: filteredPayments,
     columns,
     state: {
       columnFilters,
       sorting,
-      columnVisibility: { search: false, status: false, method: false },
+      columnVisibility: { search: false, payment_method: false, status: false },
       pagination,
     },
-    getRowId: (row) => row.id,
+    getRowId: (row) => row.id.toString(),
     onColumnFiltersChange: setColumnFilters,
     onSortingChange: setSorting,
     onPaginationChange: setPagination,
@@ -158,19 +257,32 @@ export function PaymentsTable() {
 
   const handleFilter = () => {
     table.getColumn("search")?.setFilterValue(searchQuery || undefined);
+    table.getColumn("payment_method")?.setFilterValue(methodFilter === "all" ? undefined : methodFilter);
     table.getColumn("status")?.setFilterValue(statusFilter === "all" ? undefined : statusFilter);
-    table.getColumn("method")?.setFilterValue(methodFilter === "all" ? undefined : methodFilter);
     table.setPageIndex(0);
   };
 
   const handleReset = () => {
     setSearchQuery("");
-    setStatusFilter("all");
     setMethodFilter("all");
+    setStatusFilter("all");
     setDateFrom("");
     setDateTo("");
     table.resetColumnFilters();
   };
+
+  if (isLoading) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="font-normal text-muted-foreground text-sm">All Transactions</CardTitle>
+        </CardHeader>
+        <CardContent className="flex items-center justify-center py-12">
+          <div className="text-muted-foreground">Loading payments...</div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>
@@ -184,11 +296,25 @@ export function PaymentsTable() {
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="h-8 w-60 rounded-[min(var(--radius-md),12px)] pl-8"
-              placeholder="Order ID / TRX / Account..."
+              placeholder="Order ID / Transaction ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
+
+          <Select value={methodFilter} onValueChange={setMethodFilter}>
+            <SelectTrigger className="h-8 w-[140px]">
+              <SelectValue placeholder="Method" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Methods</SelectItem>
+              <SelectItem value="bkash">bKash</SelectItem>
+              <SelectItem value="nagad">Nagad</SelectItem>
+              <SelectItem value="rocket">Rocket</SelectItem>
+              <SelectItem value="sslcommerz">SSLCommerz</SelectItem>
+              <SelectItem value="cash_on_delivery">Cash on Delivery</SelectItem>
+            </SelectContent>
+          </Select>
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="h-8 w-[140px]">
@@ -198,19 +324,6 @@ export function PaymentsTable() {
               <SelectItem value="all">All Status</SelectItem>
               <SelectItem value="Full Paid">Full Paid</SelectItem>
               <SelectItem value="Partially Paid">Partially Paid</SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Select value={methodFilter} onValueChange={setMethodFilter}>
-            <SelectTrigger className="h-8 w-[140px]">
-              <SelectValue placeholder="Method" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Methods</SelectItem>
-              <SelectItem value="bKash">bKash</SelectItem>
-              <SelectItem value="Nagad">Nagad</SelectItem>
-              <SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
-              <SelectItem value="Cash">Cash</SelectItem>
             </SelectContent>
           </Select>
 

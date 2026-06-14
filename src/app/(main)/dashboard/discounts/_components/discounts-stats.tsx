@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Activity, BadgePercent, Clock, Truck } from "lucide-react";
+import { Activity, BadgePercent, Truck } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 // API base URL
@@ -18,7 +18,6 @@ const getDiscountUrl = (path: string = '') => {
   const discountPath = DISCOUNT_API_URL.replace(/^\/|\/$/g, '');
   const cleanPath = path.replace(/^\/|\/$/g, '');
   const fullPath = cleanPath ? `${discountPath}/${cleanPath}` : discountPath;
-  
   return `${baseUrl}${fullPath}`.replace(/([^:]\/)\/+/g, "$1");
 };
 
@@ -30,7 +29,6 @@ interface DiscountStats {
   total: number;
   active: number;
   freeShipping: number;
-  scheduled: number;
 }
 
 export function DiscountsStats({ refreshTrigger }: DiscountsStatsProps) {
@@ -38,7 +36,6 @@ export function DiscountsStats({ refreshTrigger }: DiscountsStatsProps) {
     total: 0,
     active: 0,
     freeShipping: 0,
-    scheduled: 0,
   });
   const [isLoading, setIsLoading] = React.useState(true);
 
@@ -80,21 +77,13 @@ export function DiscountsStats({ refreshTrigger }: DiscountsStatsProps) {
       const freeShipping = discountsData.filter((d: any) => {
         return d.has_free_shipping === 1 || d.has_free_shipping === true;
       }).length;
-      
-      // For scheduled discounts (adjust based on your data structure)
-      const scheduled = discountsData.filter((d: any) => {
-        return d.status === 'scheduled' || 
-               (d.start_date && new Date(d.start_date) > new Date()) ||
-               (d.is_scheduled === 1);
-      }).length;
 
-      console.log(`Stats calculated - Total: ${total}, Active: ${active}, Free Shipping: ${freeShipping}, Scheduled: ${scheduled}`);
+      console.log(`Stats calculated - Total: ${total}, Active: ${active}, Free Shipping: ${freeShipping}`);
 
       setStats({
         total,
         active,
         freeShipping,
-        scheduled: scheduled || 0,
       });
       
     } catch (error) {
@@ -114,35 +103,25 @@ export function DiscountsStats({ refreshTrigger }: DiscountsStatsProps) {
       value: stats.total,
       icon: BadgePercent,
       subtitle: "All rules configured",
-      color: "from-blue-500/10 to-blue-500/5",
     },
     {
       title: "Active",
       value: stats.active,
       icon: Activity,
       subtitle: "Currently running rules",
-      color: "from-green-500/10 to-green-500/5",
     },
     {
       title: "Free Shipping",
       value: stats.freeShipping,
       icon: Truck,
       subtitle: "Rules offering free delivery",
-      color: "from-purple-500/10 to-purple-500/5",
-    },
-    {
-      title: "Scheduled",
-      value: stats.scheduled,
-      icon: Clock,
-      subtitle: "Upcoming promotions",
-      color: "from-orange-500/10 to-orange-500/5",
     },
   ];
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[...Array(4)].map((_, i) => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {[...Array(3)].map((_, i) => (
           <Card key={i} className="animate-pulse">
             <CardHeader>
               <CardTitle>
@@ -163,7 +142,7 @@ export function DiscountsStats({ refreshTrigger }: DiscountsStatsProps) {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {statItems.map((stat, i) => (
         <Card 
           key={i} 
