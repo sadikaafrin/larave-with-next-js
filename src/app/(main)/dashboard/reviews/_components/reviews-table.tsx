@@ -211,11 +211,8 @@ export function ReviewsTable({ refreshTrigger }: ReviewsTableProps) {
       if (!response.ok) throw new Error(`Failed to fetch reviews: ${response.status}`);
 
       const result = await response.json();
-      console.log("API Response:", result);
-      
       let reviewsData = [];
       
-      // Your API returns: { data: [...], total: ... }
       if (result.data && Array.isArray(result.data)) {
         reviewsData = result.data;
       } else if (Array.isArray(result)) {
@@ -226,28 +223,20 @@ export function ReviewsTable({ refreshTrigger }: ReviewsTableProps) {
 
       console.log(`Found ${reviewsData.length} reviews`);
 
-      // Transform the data - each item is already a ReviewResource
-      const transformedData: ReviewRow[] = reviewsData.map((review: any) => {
-        // Get product info from the resource
-        const product = review.product || {};
-        const customer = review.customer || {};
-        
-        return {
-          id: review.id,
-          productId: `PRD-${review.product_id}`,
-          productName: product.product_short_description || product.title || `Product #${review.product_id}`,
-          productImage: product.product_thumbnail_img || "",
-          customerId: `CUS-${review.customer_id}`,
-          customerName: customer.full_name || `Customer #${review.customer_id}`,
-          customerEmail: customer.email || "",
-          customerAvatar: "",
-          rating: review.ratings,
-          text: review.review_text,
-          date: review.created_at ? new Date(review.created_at).toISOString().split('T')[0] : "",
-        };
-      });
+      const transformedData: ReviewRow[] = reviewsData.map((review: any) => ({
+        id: review.id,
+        productId: `PRD-${review.product_id}`,
+        productName: review.product?.product_short_description || review.product?.title || `Product #${review.product_id}`,
+        productImage: review.product?.product_thumbnail_img || "",
+        customerId: `CUS-${review.customer_id}`,
+        customerName: review.customer?.full_name || `Customer #${review.customer_id}`,
+        customerEmail: review.customer?.email || "",
+        customerAvatar: "",
+        rating: review.ratings,
+        text: review.review_text,
+        date: review.created_at ? new Date(review.created_at).toISOString().split('T')[0] : "",
+      }));
 
-      console.log("Transformed data:", transformedData);
       setReviews(transformedData);
     } catch (error) {
       console.error("Error fetching reviews:", error);
