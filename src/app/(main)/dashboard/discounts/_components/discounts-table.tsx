@@ -55,16 +55,25 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 import { EditDiscountDialog } from "./edit-discount-dialog";
 
-// API base URL - make sure it ends correctly
+// API base URL
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1/admin/";
+const DISCOUNT_API_URL = process.env.NEXT_PUBLIC_API_DISCOUNT_URL || "discounts";
 
-// Helper function to clean URL
+// Helper functions
 const getFullUrl = (endpoint: string) => {
   let baseUrl = API_BASE_URL;
   if (!baseUrl.endsWith('/')) {
     baseUrl += '/';
   }
-  return `${baseUrl}${endpoint}`.replace(/([^:]\/)\/+/g, "$1");
+  const cleanEndpoint = endpoint.startsWith('/') ? endpoint.slice(1) : endpoint;
+  return `${baseUrl}${cleanEndpoint}`.replace(/([^:]\/)\/+/g, "$1");
+};
+
+const getDiscountUrl = (path: string = '') => {
+  const discountPath = DISCOUNT_API_URL.replace(/^\/|\/$/g, '');
+  const cleanPath = path.replace(/^\/|\/$/g, '');
+  const fullPath = cleanPath ? `${discountPath}/${cleanPath}` : discountPath;
+  return getFullUrl(fullPath);
 };
 
 type DiscountRow = {
@@ -76,15 +85,104 @@ type DiscountRow = {
   status: "Active" | "Inactive";
 };
 
-/* ---- Columns ---- */
+interface DiscountsTableProps {
+  refreshTrigger?: number;
+  onDiscountDeleted?: () => void;
+}
 
-const columns: ColumnDef<DiscountRow>[] = [
+/* ---- Row Actions Component ---- */
+// Update the RowActions component to pass onDiscountUpdated
+function RowActions({ row, onDiscountDeleted }: { row: DiscountRow; onDiscountDeleted: () => void }) {
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [editOpen, setEditOpen] = React.useState(false);
+  const [isDeleting, setIsDeleting] = React.useState(false);
+
+  const handleDelete = async () => {
+    setIsDeleting(true);
+    try {
+      const url = getDiscountUrl(`${row.id}`);
+      const response = await fetch(url, {
+        method: "DELETE",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to delete discount");
+      }
+
+      toast.success(`Discount rule ${row.id} deleted successfully.`);
+      onDiscountDeleted();
+      setDeleteOpen(false);
+    } catch (error) {
+      console.error("Delete error:", error);
+      toast.error("Failed to delete discount");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  return (
+    <div className="flex justify-end">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm">
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={(e) => { e.preventDefault(); setEditOpen(true); }}>
+            <Edit className="mr-2 size-4" />
+            Edit Discount
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-destructive focus:text-destructive"
+            onSelect={(e) => { e.preventDefault(); setDeleteOpen(true); }}
+          >
+            <Trash className="mr-2 size-4" />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {/* Updated EditDiscountDialog with onDiscountUpdated prop */}
+      <EditDiscountDialog 
+        discount={row} 
+        open={editOpen} 
+        onOpenChange={setEditOpen}
+        onDiscountUpdated={onDiscountDeleted}
+      />
+
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete the discount rule <strong>{row.id}</strong>. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDelete} disabled={isDeleting}>
+              {isDeleting ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+/* ---- Columns Definition ---- */
+const getColumns = (onDiscountDeleted: () => void): ColumnDef<DiscountRow>[] => [
   {
     id: "select",
     header: ({ table }) => (
       <div className="w-10">
         <Checkbox
-          aria-label="Select all discounts"
           checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && "indeterminate")}
           onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         />
@@ -93,7 +191,6 @@ const columns: ColumnDef<DiscountRow>[] = [
     cell: ({ row }) => (
       <div className="w-10">
         <Checkbox
-          aria-label={`Select discount ${row.original.id}`}
           checked={row.getIsSelected()}
           onCheckedChange={(value) => row.toggleSelected(!!value)}
         />
@@ -141,15 +238,13 @@ const columns: ColumnDef<DiscountRow>[] = [
   {
     accessorKey: "freeShipping",
     header: "Perks",
-    cell: ({ row }) => {
-      return row.original.freeShipping ? (
-        <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">
-          Free Shipping
-        </Badge>
-      ) : (
-        <span className="text-muted-foreground text-sm">-</span>
-      );
-    },
+    cell: ({ row }) => row.original.freeShipping ? (
+      <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">
+        Free Shipping
+      </Badge>
+    ) : (
+      <span className="text-muted-foreground text-sm">-</span>
+    ),
   },
   {
     accessorKey: "status",
@@ -157,7 +252,7 @@ const columns: ColumnDef<DiscountRow>[] = [
     cell: ({ row }) => {
       const status = row.original.status;
       return (
-        <Badge variant={status === "Active" ? "default" : status === "Inactive" ? "secondary" : "destructive"}>
+        <Badge variant={status === "Active" ? "default" : "secondary"}>
           {status}
         </Badge>
       );
@@ -167,107 +262,14 @@ const columns: ColumnDef<DiscountRow>[] = [
   {
     id: "actions",
     header: () => <div className="flex w-full justify-end">Actions</div>,
-    cell: ({ row }) => <RowActions row={row.original} onDiscountDeleted={() => {}} />,
+    cell: ({ row }) => <RowActions row={row.original} onDiscountDeleted={onDiscountDeleted} />,
     enableHiding: false,
     enableSorting: false,
   },
 ];
 
-/* ---- Row Actions ---- */
-
-function RowActions({ row, onDiscountDeleted }: { row: DiscountRow; onDiscountDeleted: () => void }) {
-  const [deleteOpen, setDeleteOpen] = React.useState(false);
-  const [editOpen, setEditOpen] = React.useState(false);
-  const [isDeleting, setIsDeleting] = React.useState(false);
-
-  const handleDelete = async () => {
-    setIsDeleting(true);
-    try {
-      const response = await fetch(getFullUrl(`discounts/${row.id}`), {
-        method: "DELETE",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        // Remove credentials if not needed
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to delete discount");
-      }
-
-      toast.success(`Discount rule ${row.id} deleted successfully.`);
-      onDiscountDeleted(); // Refresh the list
-      setDeleteOpen(false);
-    } catch (error) {
-      console.error("Delete error:", error);
-      toast.error("Failed to delete discount");
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
-  return (
-    <div className="flex justify-end">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm">
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onSelect={(e) => {
-              e.preventDefault();
-              setEditOpen(true);
-            }}
-          >
-            <Edit className="mr-2 size-4" />
-            Edit Discount
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-destructive focus:text-destructive"
-            onSelect={(e) => {
-              e.preventDefault();
-              setDeleteOpen(true);
-            }}
-          >
-            <Trash className="mr-2 size-4" />
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <EditDiscountDialog discount={row} open={editOpen} onOpenChange={setEditOpen} />
-
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete the discount rule <strong>{row.id}</strong>. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={handleDelete}
-              disabled={isDeleting}
-            >
-              {isDeleting ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
-  );
-}
-
 /* ---- Main Table Component ---- */
-
-export function DiscountsTable() {
+export function DiscountsTable({ refreshTrigger, onDiscountDeleted }: DiscountsTableProps) {
   const [discounts, setDiscounts] = React.useState<DiscountRow[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -276,53 +278,32 @@ export function DiscountsTable() {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [pagination, setPagination] = React.useState<PaginationState>({ pageIndex: 0, pageSize: 10 });
 
-  // Fetch discounts from API
   const fetchDiscounts = async () => {
     setIsLoading(true);
     setError(null);
     try {
-      console.log("Fetching discounts from API...");
-      const url = getFullUrl("discounts");
-      console.log("Request URL:", url);
-      
+      const url = getDiscountUrl();
       const response = await fetch(url, {
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        // Remove credentials: "include" to avoid CORS issues
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
       const data = await response.json();
-      console.log("API Response:", data);
-
-      // Handle different response structures from Laravel
       let discountsData = [];
-      if (data.data) {
-        discountsData = data.data;
-      } else if (Array.isArray(data)) {
-        discountsData = data;
-      } else if (data.discounts) {
-        discountsData = data.discounts;
-      } else {
-        discountsData = [];
-      }
+      if (data.data) discountsData = data.data;
+      else if (Array.isArray(data)) discountsData = data;
+      else if (data.discounts) discountsData = data.discounts;
 
-      // Transform data to match table format
       const transformedData = discountsData.map((item: any) => ({
         id: item.id?.toString() || "",
-        purchaseAmount: item.purchase_amount || 0,
+        purchaseAmount: item.minimum_subtotal_amount || 0,
         discountAmount: item.discount_amount || 0,
-        type: item.type || "Fixed",
-        freeShipping: item.free_shipping || false,
-        status: item.status || "Inactive",
+        type: item.type === 'percentage' ? 'Percentage' : 'Fixed',
+        freeShipping: item.has_free_shipping === 1 || item.has_free_shipping === true,
+        status: item.status === 'active' ? 'Active' : 'Inactive',
       }));
 
-      console.log("Transformed discounts:", transformedData);
       setDiscounts(transformedData);
     } catch (err) {
       console.error("Error fetching discounts:", err);
@@ -333,55 +314,42 @@ export function DiscountsTable() {
     }
   };
 
-  // Bulk delete discounts
   const handleBulkDelete = async (selectedIds: string[]) => {
     try {
-      const response = await fetch(getFullUrl("discounts/bulk-delete"), {
+      const url = getDiscountUrl("bulk-delete");
+      const response = await fetch(url, {
         method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ ids: selectedIds }),
       });
 
-      if (!response.ok) {
-        throw new Error("Failed to delete discounts");
-      }
+      if (!response.ok) throw new Error("Failed to delete discounts");
 
       toast.success(`${selectedIds.length} discount(s) deleted successfully.`);
       setRowSelection({});
-      fetchDiscounts(); // Refresh the list
+      fetchDiscounts();
+      if (onDiscountDeleted) onDiscountDeleted();
     } catch (error) {
       console.error("Bulk delete error:", error);
       toast.error("Failed to delete discounts");
     }
   };
 
-  // Initial fetch
   React.useEffect(() => {
     fetchDiscounts();
-  }, []);
+  }, [refreshTrigger]);
 
+  const handleDiscountDeleted = () => {
+    fetchDiscounts();
+    if (onDiscountDeleted) onDiscountDeleted();
+  };
+
+  const columns = getColumns(handleDiscountDeleted);
+  
   const table = useReactTable({
     data: discounts,
-    columns: columns.map(col => {
-      // Update actions column to pass refresh function
-      if (col.id === "actions") {
-        return {
-          ...col,
-          cell: ({ row }) => <RowActions row={row.original} onDiscountDeleted={fetchDiscounts} />,
-        };
-      }
-      return col;
-    }),
-    state: {
-      columnFilters,
-      sorting,
-      rowSelection,
-      columnVisibility: { search: false },
-      pagination,
-    },
+    columns,
+    state: { columnFilters, sorting, rowSelection, columnVisibility: { search: false }, pagination },
     enableRowSelection: true,
     onRowSelectionChange: setRowSelection,
     onColumnFiltersChange: setColumnFilters,
@@ -398,7 +366,6 @@ export function DiscountsTable() {
   const selectedCount = table.getFilteredSelectedRowModel().rows.length;
   const selectedIds = table.getFilteredSelectedRowModel().rows.map((row) => row.original.id);
 
-  // Loading state
   if (isLoading) {
     return (
       <Card>
@@ -411,7 +378,6 @@ export function DiscountsTable() {
     );
   }
 
-  // Error state
   if (error) {
     return (
       <Card>
@@ -442,7 +408,7 @@ export function DiscountsTable() {
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="h-8 w-48 rounded-[min(var(--radius-md),12px)] pl-8 sm:w-64"
+                className="h-8 w-48 pl-8 sm:w-64"
                 placeholder="Search discounts..."
                 value={searchQuery}
                 onChange={(event) => {
@@ -451,24 +417,22 @@ export function DiscountsTable() {
                 }}
               />
             </div>
-            <div className="flex items-center gap-2">
-              <Select
-                value={(table.getColumn("status")?.getFilterValue() as string) ?? "all"}
-                onValueChange={(value) => {
-                  table.getColumn("status")?.setFilterValue(value === "all" ? undefined : value);
-                  table.setPageIndex(0);
-                }}
-              >
-                <SelectTrigger className="h-8 w-[130px] rounded-[min(var(--radius-md),12px)]">
-                  <SelectValue placeholder="All Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Status</SelectItem>
-                  <SelectItem value="Active">Active</SelectItem>
-                  <SelectItem value="Inactive">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <Select
+              value={(table.getColumn("status")?.getFilterValue() as string) ?? "all"}
+              onValueChange={(value) => {
+                table.getColumn("status")?.setFilterValue(value === "all" ? undefined : value);
+                table.setPageIndex(0);
+              }}
+            >
+              <SelectTrigger className="h-8 w-[130px]">
+                <SelectValue placeholder="All Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="Active">Active</SelectItem>
+                <SelectItem value="Inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           {selectedCount > 0 && (
             <AlertDialog>
@@ -482,16 +446,12 @@ export function DiscountsTable() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will permanently delete {selectedCount} selected{" "}
-                    {selectedCount === 1 ? "discount" : "discounts"}. This action cannot be undone.
+                    This will permanently delete {selectedCount} selected {selectedCount === 1 ? "discount" : "discounts"}.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    onClick={() => handleBulkDelete(selectedIds)}
-                  >
+                  <AlertDialogAction onClick={() => handleBulkDelete(selectedIds)}>
                     Delete
                   </AlertDialogAction>
                 </AlertDialogFooter>
@@ -500,7 +460,6 @@ export function DiscountsTable() {
           )}
         </div>
 
-        {/* Table */}
         <div className="overflow-x-auto border-y">
           <Table>
             <TableHeader className="bg-muted/50">
@@ -540,7 +499,6 @@ export function DiscountsTable() {
           </Table>
         </div>
 
-        {/* Pagination */}
         <div className="flex items-center justify-between gap-4 px-4">
           <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">Rows per page</span>
@@ -553,9 +511,7 @@ export function DiscountsTable() {
               </SelectTrigger>
               <SelectContent>
                 {[5, 10, 20, 50].map((size) => (
-                  <SelectItem key={size} value={`${size}`}>
-                    {size}
-                  </SelectItem>
+                  <SelectItem key={size} value={`${size}`}>{size}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -564,36 +520,16 @@ export function DiscountsTable() {
             <span className="text-sm text-muted-foreground">
               Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount() || 1}
             </span>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              onClick={() => table.setPageIndex(0)}
-              disabled={!table.getCanPreviousPage()}
-            >
+            <Button size="icon-sm" variant="outline" onClick={() => table.setPageIndex(0)} disabled={!table.getCanPreviousPage()}>
               <ChevronsLeft className="size-4" />
             </Button>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              onClick={() => table.previousPage()}
-              disabled={!table.getCanPreviousPage()}
-            >
+            <Button size="icon-sm" variant="outline" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>
               <ChevronLeft className="size-4" />
             </Button>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              onClick={() => table.nextPage()}
-              disabled={!table.getCanNextPage()}
-            >
+            <Button size="icon-sm" variant="outline" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()}>
               <ChevronRight className="size-4" />
             </Button>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              onClick={() => table.setPageIndex(table.getPageCount() - 1)}
-              disabled={!table.getCanNextPage()}
-            >
+            <Button size="icon-sm" variant="outline" onClick={() => table.setPageIndex(table.getPageCount() - 1)} disabled={!table.getCanNextPage()}>
               <ChevronsRight className="size-4" />
             </Button>
           </div>
